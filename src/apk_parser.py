@@ -3,7 +3,7 @@
 import io
 import tarfile
 import urllib.request
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Tuple
 
 INDEX_ARCHIVE = "APKINDEX.tar.gz"
 INDEX_FILE = "APKINDEX"
@@ -25,6 +25,31 @@ def clean_dep_token(token: str) -> str:
     return cleaned
 
 
+def clean_tokens(tokens: List[str]) -> List[str]:
+    """Clean a list of dependency or provide tokens."""
+    cleaned_list: List[str] = []
+    for tok in tokens:
+        cleaned = clean_dep_token(tok)
+        if cleaned:
+            cleaned_list.append(cleaned)
+    return cleaned_list
+
+
+def extract_block_data(block: str) -> Tuple[str, List[str], List[str]]:
+    """Extract package name, raw dependencies, and provides from block."""
+    pkg_name = ""
+    raw_deps: List[str] = []
+    provided: List[str] = []
+    for line in block.splitlines():
+        if line.startswith(PKG_PREFIX):
+            pkg_name = line[PREFIX_LEN:].strip()
+        elif line.startswith(DEP_PREFIX):
+            raw_deps = line[PREFIX_LEN:].strip().split()
+        elif line.startswith(PROVIDES_PREFIX):
+            provided = line[PREFIX_LEN:].strip().split()
+    return pkg_name, raw_deps, provided
+
+
 def parse_apkindex_content(content: str) -> Dict[str, List[str]]:
     """Parse raw APKINDEX text and map packages to dependencies."""
     blocks = content.strip().split("\n\n")
@@ -32,29 +57,15 @@ def parse_apkindex_content(content: str) -> Dict[str, List[str]]:
     provides_map: Dict[str, str] = {}
 
     for block in blocks:
-        pkg_name = ""
-        raw_deps: List[str] = []
-        provided: List[str] = []
-        for line in block.splitlines():
-            if line.startswith(PKG_PREFIX):
-                pkg_name = line[PREFIX_LEN:].strip()
-            elif line.startswith(DEP_PREFIX):
-                raw_deps = line[PREFIX_LEN:].strip().split()
-            elif line.startswith(PROVIDES_PREFIX):
-                provided = line[PREFIX_LEN:].strip().split()
-        if pkg_name:
-            cleaned_deps: List[str] = []
-            for tok in raw_deps:
-                cleaned_tok = clean_dep_token(tok)
-                if cleaned_tok:
-                    cleaned_deps.append(cleaned_tok)
-            pkg_deps[pkg_name] = cleaned_deps
-            for prov in provided:
-                prov_name = clean_dep_token(prov)
-                if prov_name:
-                    provides_map[prov_name] = pkg_name
+        pkg_name, raw_deps, provided = extract_block_data(block)
+        if not pkg_name:
+            continue
+        pkg_deps[pkg_name] = clean_tokens(raw_deps)
+        for prov_name in clean_tokens(provided):
+            provides_map[prov_name] = pkg_name
 
     return resolve_virtual_deps(pkg_deps, provides_map)
+
 
 def resolve_virtual_deps(
     pkg_deps: Dict[str, List[str]],
